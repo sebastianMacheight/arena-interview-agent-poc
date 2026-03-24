@@ -6,8 +6,10 @@ import { useEffect, useRef, useState } from "react";
 export default function InterviewPage() {
   const { messages, sendMessage, status } = useChat();
   const [input, setInput] = useState("");
+  const [isMuted, setIsMuted] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const hasStarted = useRef(false);
+  const spokenIds = useRef<Set<string>>(new Set());
 
   // Auto-send the initial message to kick off the interview
   useEffect(() => {
@@ -22,6 +24,35 @@ export default function InterviewPage() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
+  // Speak new assistant messages when streaming completes
+  useEffect(() => {
+    if (status !== "ready" || isMuted) return;
+
+    const assistantMessages = messages.filter((m) => m.role === "assistant");
+    const lastMessage = assistantMessages[assistantMessages.length - 1];
+
+    if (!lastMessage || spokenIds.current.has(lastMessage.id)) return;
+
+    const text =
+      lastMessage.parts
+        ?.filter((p): p is { type: "text"; text: string } => p.type === "text")
+        .map((p) => p.text)
+        .join("") ?? "";
+
+    if (!text) return;
+
+    spokenIds.current.add(lastMessage.id);
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+  }, [status, messages, isMuted]);
+
+  // Cancel speech on unmount
+  useEffect(() => {
+    return () => {
+      window.speechSynthesis.cancel();
+    };
+  }, []);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim() || status !== "ready") return;
@@ -31,9 +62,21 @@ export default function InterviewPage() {
 
   return (
     <div className="flex flex-col h-screen max-w-2xl mx-auto">
-      <header className="p-4 border-b border-gray-200">
-        <h1 className="text-lg font-semibold">Interview Agent</h1>
-        <p className="text-sm text-gray-500">Technical Interview Session</p>
+      <header className="p-4 border-b border-gray-200 flex items-center justify-between">
+        <div>
+          <h1 className="text-lg font-semibold">Interview Agent</h1>
+          <p className="text-sm text-gray-500">Technical Interview Session</p>
+        </div>
+        <button
+          onClick={() => {
+            setIsMuted((prev) => !prev);
+            if (!isMuted) window.speechSynthesis.cancel();
+          }}
+          className="text-sm px-3 py-1 rounded-lg border border-gray-300 hover:bg-gray-100"
+          title={isMuted ? "Unmute" : "Mute"}
+        >
+          {isMuted ? "🔇 Muted" : "🔊 Speaking"}
+        </button>
       </header>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
