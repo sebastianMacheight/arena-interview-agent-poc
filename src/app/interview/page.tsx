@@ -203,7 +203,7 @@ export default function InterviewPage() {
                   }`}
                 >
                   <p className="whitespace-pre-wrap">
-                    {isVoiceMessage ? "🎤 Voice message" : text}
+                    {isVoiceMessage ? `🎤 Voice message: ${text}` : text}
                   </p>
                 </div>
               </div>
