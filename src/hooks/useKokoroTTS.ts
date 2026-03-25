@@ -17,6 +17,9 @@ export function useKokoroTTS() {
   const ttsInstanceRef = useRef<KokoroTTS | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
   const currentSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const queueRef = useRef<string[]>([]);
+  const isProcessingRef = useRef(false);
+  const cancelTokenRef = useRef(0);
 
   const stopCurrentAudio = useCallback(() => {
     if (currentSourceRef.current) {
@@ -48,12 +51,8 @@ export function useKokoroTTS() {
     return instance;
   }, [webGpuSupported]);
 
-  const speak = useCallback(
-    async (text: string) => {
-      if (!text) return;
-
-      stopCurrentAudio();
-
+  const playSingle = useCallback(
+    async (text: string, token: number): Promise<void> => {
       let instance: KokoroTTS;
       try {
         instance = await initializeTts();
@@ -65,13 +64,15 @@ export function useKokoroTTS() {
         return;
       }
 
-      setTtsStatus("speaking");
+      if (token !== cancelTokenRef.current) return;
 
       try {
         const audio = await instance.generate(text, {
           voice: "af_heart",
           speed: 1.0,
         });
+
+        if (token !== cancelTokenRef.current) return;
 
         if (!audioContextRef.current) {
           audioContextRef.current = new AudioContext();
@@ -80,18 +81,21 @@ export function useKokoroTTS() {
         const audioContext = audioContextRef.current;
         const audioBuffer = await audioContext.decodeAudioData(audio.toWav());
 
-        const source = audioContext.createBufferSource();
-        source.buffer = audioBuffer;
-        source.connect(audioContext.destination);
-        source.onended = () => {
-          if (currentSourceRef.current === source) {
-            currentSourceRef.current = null;
-            setTtsStatus("ready");
-          }
-        };
+        if (token !== cancelTokenRef.current) return;
 
-        currentSourceRef.current = source;
-        source.start();
+        await new Promise<void>((resolve) => {
+          const source = audioContext.createBufferSource();
+          source.buffer = audioBuffer;
+          source.connect(audioContext.destination);
+          source.onended = () => {
+            if (currentSourceRef.current === source) {
+              currentSourceRef.current = null;
+            }
+            resolve();
+          };
+          currentSourceRef.current = source;
+          source.start();
+        });
       } catch (error) {
         setTtsStatus("error");
         setErrorMessage(
@@ -99,10 +103,39 @@ export function useKokoroTTS() {
         );
       }
     },
-    [initializeTts, stopCurrentAudio]
+    [initializeTts]
+  );
+
+  const processQueue = useCallback(async () => {
+    if (isProcessingRef.current) return;
+    isProcessingRef.current = true;
+    setTtsStatus("speaking");
+
+    const token = cancelTokenRef.current;
+    while (queueRef.current.length > 0 && token === cancelTokenRef.current) {
+      const text = queueRef.current.shift()!;
+      await playSingle(text, token);
+    }
+
+    isProcessingRef.current = false;
+    if (ttsInstanceRef.current && token === cancelTokenRef.current) {
+      setTtsStatus("ready");
+    }
+  }, [playSingle]);
+
+  const speak = useCallback(
+    (text: string) => {
+      if (!text.trim()) return;
+      queueRef.current.push(text);
+      processQueue();
+    },
+    [processQueue]
   );
 
   const cancel = useCallback(() => {
+    cancelTokenRef.current++;
+    queueRef.current = [];
+    isProcessingRef.current = false;
     stopCurrentAudio();
     if (ttsInstanceRef.current) {
       setTtsStatus("ready");

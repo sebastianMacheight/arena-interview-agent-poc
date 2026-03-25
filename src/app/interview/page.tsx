@@ -12,6 +12,8 @@ export default function InterviewPage() {
   const bottomRef = useRef<HTMLDivElement>(null);
   const hasStarted = useRef(false);
   const spokenIds = useRef<Set<string>>(new Set());
+  const streamCursorRef = useRef<{ messageId: string; charIndex: number } | null>(null);
+  const lastAssistantIdRef = useRef<string | null>(null);
   const { speak, cancel, ttsStatus, webGpuSupported, errorMessage } =
     useKokoroTTS();
   const recognitionRef = useRef<SpeechRecognition | null>(null);
@@ -29,12 +31,11 @@ export default function InterviewPage() {
   }, [messages]);
 
   useEffect(() => {
-    if (status !== "ready" || isMuted) return;
+    if (isMuted) return;
 
     const assistantMessages = messages.filter((m) => m.role === "assistant");
     const lastMessage = assistantMessages[assistantMessages.length - 1];
-
-    if (!lastMessage || spokenIds.current.has(lastMessage.id)) return;
+    if (!lastMessage) return;
 
     const text =
       lastMessage.parts
@@ -44,9 +45,35 @@ export default function InterviewPage() {
 
     if (!text) return;
 
-    spokenIds.current.add(lastMessage.id);
-    speak(text);
-  }, [status, messages, isMuted, speak]);
+    if (lastMessage.id !== lastAssistantIdRef.current) {
+      cancel();
+      lastAssistantIdRef.current = lastMessage.id;
+      streamCursorRef.current = { messageId: lastMessage.id, charIndex: 0 };
+    }
+
+    const cursor = streamCursorRef.current!;
+    const unspoken = text.slice(cursor.charIndex);
+    if (!unspoken) return;
+
+    if (status === "streaming") {
+      const sentenceRegex = /[^.!?\n]+[.!?\n]+\s*/g;
+      let match;
+      let lastIndex = 0;
+
+      while ((match = sentenceRegex.exec(unspoken)) !== null) {
+        const sentence = match[0].trim();
+        if (sentence) speak(sentence);
+        lastIndex = sentenceRegex.lastIndex;
+      }
+
+      cursor.charIndex += lastIndex;
+    } else if (status === "ready" && !spokenIds.current.has(lastMessage.id)) {
+      const remaining = unspoken.trim();
+      if (remaining) speak(remaining);
+      cursor.charIndex = text.length;
+      spokenIds.current.add(lastMessage.id);
+    }
+  }, [messages, status, isMuted, speak, cancel]);
 
   useEffect(() => {
     return () => {
