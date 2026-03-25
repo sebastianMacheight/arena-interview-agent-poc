@@ -2,6 +2,7 @@
 
 import { useChat } from "@ai-sdk/react";
 import { useEffect, useRef, useState } from "react";
+import { useKokoroTTS } from "@/hooks/useKokoroTTS";
 
 export default function InterviewPage() {
   const { messages, sendMessage, status } = useChat();
@@ -10,8 +11,9 @@ export default function InterviewPage() {
   const bottomRef = useRef<HTMLDivElement>(null);
   const hasStarted = useRef(false);
   const spokenIds = useRef<Set<string>>(new Set());
+  const { speak, cancel, ttsStatus, webGpuSupported, errorMessage } =
+    useKokoroTTS();
 
-  // Auto-send the initial message to kick off the interview
   useEffect(() => {
     if (!hasStarted.current && status === "ready") {
       hasStarted.current = true;
@@ -19,12 +21,10 @@ export default function InterviewPage() {
     }
   }, [status, sendMessage]);
 
-  // Auto-scroll to bottom
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  // Speak new assistant messages when streaming completes
   useEffect(() => {
     if (status !== "ready" || isMuted) return;
 
@@ -42,22 +42,25 @@ export default function InterviewPage() {
     if (!text) return;
 
     spokenIds.current.add(lastMessage.id);
-    window.speechSynthesis.cancel();
-    window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
-  }, [status, messages, isMuted]);
+    speak(text);
+  }, [status, messages, isMuted, speak]);
 
-  // Cancel speech on unmount
   useEffect(() => {
     return () => {
-      window.speechSynthesis.cancel();
+      cancel();
     };
-  }, []);
+  }, [cancel]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim() || status !== "ready") return;
     sendMessage({ text: input });
     setInput("");
+  };
+
+  const handleMuteToggle = () => {
+    setIsMuted((prev) => !prev);
+    if (!isMuted) cancel();
   };
 
   return (
@@ -68,16 +71,29 @@ export default function InterviewPage() {
           <p className="text-sm text-gray-500">Technical Interview Session</p>
         </div>
         <button
-          onClick={() => {
-            setIsMuted((prev) => !prev);
-            if (!isMuted) window.speechSynthesis.cancel();
-          }}
+          onClick={handleMuteToggle}
           className="text-sm px-3 py-1 rounded-lg border border-gray-300 hover:bg-gray-100"
           title={isMuted ? "Unmute" : "Mute"}
         >
           {isMuted ? "🔇 Muted" : "🔊 Speaking"}
         </button>
       </header>
+
+      {ttsStatus === "loading" && (
+        <div className="px-4 py-2 text-sm text-gray-500">
+          ⏳ Loading Kokoro model...
+        </div>
+      )}
+
+      {!webGpuSupported && ttsStatus !== "idle" && (
+        <div className="px-4 py-2 text-sm text-amber-600">
+          ⚠️ WebGPU not supported — using slower WASM fallback
+        </div>
+      )}
+
+      {ttsStatus === "error" && errorMessage && (
+        <div className="px-4 py-2 text-sm text-red-600">{errorMessage}</div>
+      )}
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
         {messages
