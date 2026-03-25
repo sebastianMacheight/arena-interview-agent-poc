@@ -8,11 +8,14 @@ export default function InterviewPage() {
   const { messages, sendMessage, status } = useChat();
   const [input, setInput] = useState("");
   const [isMuted, setIsMuted] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const hasStarted = useRef(false);
   const spokenIds = useRef<Set<string>>(new Set());
   const { speak, cancel, ttsStatus, webGpuSupported, errorMessage } =
     useKokoroTTS();
+  const recognitionRef = useRef<SpeechRecognition | null>(null);
+  const voiceTranscripts = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (!hasStarted.current && status === "ready") {
@@ -62,6 +65,54 @@ export default function InterviewPage() {
     setIsMuted((prev) => !prev);
     if (!isMuted) cancel();
   };
+  const handleMicClick = () => {
+    if (isRecording) {
+      recognitionRef.current?.stop();
+      return;
+    }
+
+    const windowWithWebkit = window as Window & {
+      webkitSpeechRecognition?: typeof SpeechRecognition;
+    };
+    const SpeechRecognitionClass =
+      window.SpeechRecognition ?? windowWithWebkit.webkitSpeechRecognition;
+    if (!SpeechRecognitionClass) return;
+
+    const recognition = new SpeechRecognitionClass();
+    recognition.continuous = true;
+    recognition.interimResults = false;
+    recognition.lang = "en-US";
+
+    let accumulated = "";
+
+    recognition.onstart = () => setIsRecording(true);
+
+    recognition.onresult = (event: SpeechRecognitionEvent) => {
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        if (event.results[i].isFinal) {
+          accumulated += event.results[i][0].transcript + " ";
+        }
+      }
+    };
+
+    recognition.onend = () => {
+      setIsRecording(false);
+      recognitionRef.current = null;
+      const transcript = accumulated.trim();
+      if (transcript && status === "ready") {
+        voiceTranscripts.current.add(transcript);
+        sendMessage({ text: transcript });
+      }
+    };
+
+    recognition.onerror = () => {
+      setIsRecording(false);
+      recognitionRef.current = null;
+    };
+
+    recognitionRef.current = recognition;
+    recognition.start();
+  };
 
   return (
     <div className="flex flex-col h-screen max-w-2xl mx-auto">
@@ -109,6 +160,9 @@ export default function InterviewPage() {
 
             if (!text) return null;
 
+            const isVoiceMessage =
+              m.role === "user" && voiceTranscripts.current.has(text);
+
             return (
               <div
                 key={m.id}
@@ -121,7 +175,9 @@ export default function InterviewPage() {
                       : "bg-gray-100 text-gray-900"
                   }`}
                 >
-                  <p className="whitespace-pre-wrap">{text}</p>
+                  <p className="whitespace-pre-wrap">
+                    {isVoiceMessage ? "🎤 Voice message" : text}
+                  </p>
                 </div>
               </div>
             );
@@ -146,6 +202,19 @@ export default function InterviewPage() {
           className="flex-1 border border-gray-300 rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
           disabled={status !== "ready"}
         />
+        <button
+          type="button"
+          onClick={handleMicClick}
+          disabled={status !== "ready"}
+          className={`px-4 py-2 rounded-lg disabled:opacity-50 border ${
+            isRecording
+              ? "bg-red-500 text-white border-red-500 animate-pulse"
+              : "border-gray-300 hover:bg-gray-100"
+          }`}
+          title={isRecording ? "Stop recording" : "Speak your answer"}
+        >
+          {isRecording ? "⏹" : "🎤"}
+        </button>
         <button
           type="submit"
           disabled={status !== "ready" || !input.trim()}
