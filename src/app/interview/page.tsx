@@ -7,9 +7,11 @@ export default function InterviewPage() {
   const { messages, sendMessage, status } = useChat();
   const [input, setInput] = useState("");
   const [isMuted, setIsMuted] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const hasStarted = useRef(false);
   const spokenIds = useRef<Set<string>>(new Set());
+  const recognitionRef = useRef<SpeechRecognition | null>(null);
 
   // Auto-send the initial message to kick off the interview
   useEffect(() => {
@@ -58,6 +60,47 @@ export default function InterviewPage() {
     if (!input.trim() || status !== "ready") return;
     sendMessage({ text: input });
     setInput("");
+  };
+
+  const handleMicClick = () => {
+    if (isRecording) {
+      recognitionRef.current?.stop();
+      return;
+    }
+
+    const windowWithWebkit = window as Window & {
+      webkitSpeechRecognition?: typeof SpeechRecognition;
+    };
+    const SpeechRecognitionClass =
+      window.SpeechRecognition ?? windowWithWebkit.webkitSpeechRecognition;
+    if (!SpeechRecognitionClass) return;
+
+    const recognition = new SpeechRecognitionClass();
+    recognition.continuous = false;
+    recognition.interimResults = false;
+    recognition.lang = "en-US";
+
+    recognition.onstart = () => setIsRecording(true);
+
+    recognition.onresult = (event: SpeechRecognitionEvent) => {
+      const transcript = event.results[0][0].transcript;
+      if (transcript.trim() && status === "ready") {
+        sendMessage({ text: transcript });
+      }
+    };
+
+    recognition.onend = () => {
+      setIsRecording(false);
+      recognitionRef.current = null;
+    };
+
+    recognition.onerror = () => {
+      setIsRecording(false);
+      recognitionRef.current = null;
+    };
+
+    recognitionRef.current = recognition;
+    recognition.start();
   };
 
   return (
@@ -130,6 +173,19 @@ export default function InterviewPage() {
           className="flex-1 border border-gray-300 rounded-lg px-4 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
           disabled={status !== "ready"}
         />
+        <button
+          type="button"
+          onClick={handleMicClick}
+          disabled={status !== "ready"}
+          className={`px-4 py-2 rounded-lg disabled:opacity-50 border ${
+            isRecording
+              ? "bg-red-500 text-white border-red-500 animate-pulse"
+              : "border-gray-300 hover:bg-gray-100"
+          }`}
+          title={isRecording ? "Stop recording" : "Speak your answer"}
+        >
+          {isRecording ? "⏹" : "🎤"}
+        </button>
         <button
           type="submit"
           disabled={status !== "ready" || !input.trim()}
