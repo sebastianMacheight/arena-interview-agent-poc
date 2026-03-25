@@ -12,6 +12,7 @@ export default function InterviewPage() {
   const hasStarted = useRef(false);
   const spokenIds = useRef<Set<string>>(new Set());
   const recognitionRef = useRef<SpeechRecognition | null>(null);
+  const voiceTranscripts = useRef<Set<string>>(new Set());
 
   // Auto-send the initial message to kick off the interview
   useEffect(() => {
@@ -76,22 +77,30 @@ export default function InterviewPage() {
     if (!SpeechRecognitionClass) return;
 
     const recognition = new SpeechRecognitionClass();
-    recognition.continuous = false;
+    recognition.continuous = true;
     recognition.interimResults = false;
     recognition.lang = "en-US";
+
+    let accumulated = "";
 
     recognition.onstart = () => setIsRecording(true);
 
     recognition.onresult = (event: SpeechRecognitionEvent) => {
-      const transcript = event.results[0][0].transcript;
-      if (transcript.trim() && status === "ready") {
-        sendMessage({ text: transcript });
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        if (event.results[i].isFinal) {
+          accumulated += event.results[i][0].transcript + " ";
+        }
       }
     };
 
     recognition.onend = () => {
       setIsRecording(false);
       recognitionRef.current = null;
+      const transcript = accumulated.trim();
+      if (transcript && status === "ready") {
+        voiceTranscripts.current.add(transcript);
+        sendMessage({ text: transcript });
+      }
     };
 
     recognition.onerror = () => {
@@ -136,6 +145,9 @@ export default function InterviewPage() {
 
             if (!text) return null;
 
+            const isVoiceMessage =
+              m.role === "user" && voiceTranscripts.current.has(text);
+
             return (
               <div
                 key={m.id}
@@ -148,7 +160,9 @@ export default function InterviewPage() {
                       : "bg-gray-100 text-gray-900"
                   }`}
                 >
-                  <p className="whitespace-pre-wrap">{text}</p>
+                  <p className="whitespace-pre-wrap">
+                    {isVoiceMessage ? "🎤 Voice message" : text}
+                  </p>
                 </div>
               </div>
             );
